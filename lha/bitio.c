@@ -28,6 +28,7 @@ void lha_bitio_init(lha_bitio *self, const uint8_t *buffer, size_t length)
     self->bits    = 0;
     self->numbits = 0;
     self->eof     = false;
+    self->overrun = false;
 }
 
 static void lha_bitio_fill(lha_bitio *self)
@@ -47,7 +48,11 @@ unsigned int lha_bitio_next_bit(lha_bitio *self)
 {
     if(self->numbits == 0) lha_bitio_fill(self);
 
-    if(self->numbits == 0) return 0;
+    if(self->numbits == 0)
+    {
+        self->overrun = true;
+        return 0;
+    }
 
     unsigned int bit = (self->bits >> 31) & 1;
     self->bits <<= 1;
@@ -60,6 +65,8 @@ unsigned int lha_bitio_next_bits(lha_bitio *self, int numbits)
     if(numbits == 0) return 0;
 
     if((int)self->numbits < numbits) lha_bitio_fill(self);
+
+    if((int)self->numbits < numbits) self->overrun = true;
 
     unsigned int result = self->bits >> (32 - numbits);
     self->bits <<= numbits;
@@ -78,6 +85,8 @@ unsigned int lha_bitio_peek_bits(lha_bitio *self, int numbits)
 
 void lha_bitio_skip_bits(lha_bitio *self, int numbits)
 {
+    if((int)self->numbits < numbits) self->overrun = true;
+
     self->bits <<= numbits;
     self->numbits -= numbits;
 }

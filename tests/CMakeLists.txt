@@ -63,6 +63,15 @@ file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arccrunch_dynamic.bin
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arcsquash.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arctrimmed.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arctrimmed_obj1.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arctrimmed_pic.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/pak_crush.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 
@@ -243,7 +252,7 @@ file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/kencode_large.bin
 # 'Google_Tests_run' is the target name
 # 'test1.cpp tests2.cpp' are source files with tests
 add_executable(tests_run apple/adc.cpp apple/apple_rle.cpp apple/kencode.cpp crc32.c crc32.h bzip2.cpp lzip.cpp lzfse.cpp zstd.cpp lzma.cpp flac.cpp lz4.cpp
-               zoo/lzd.cpp arc/pack.cpp lh5.cpp arc/squeeze.cpp arc/crunch.cpp arc/squash.cpp pak/crush.cpp
+               zoo/lzd.cpp arc/pack.cpp lh5.cpp arc/squeeze.cpp arc/crunch.cpp arc/squash.cpp arc/trimmed.cpp pak/crush.cpp
                pak/distill.cpp ha.cpp xz.cpp
                lha/lh_static.cpp lha/lh1.cpp lha/larc.cpp lha/lh_old.cpp
                ace/ace.cpp

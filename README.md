@@ -29,7 +29,7 @@ Currently implemented algorithms are:
 
 ### Archive decompressors
 - ACE v1 (LZ77) and v2 (blocked with delta/EXE/sound/picture modes)
-- ARC methods 3–9 (pack, squeeze, crunch, squash) and PAK methods 10–11 (crush, distill)
+- ARC methods 3–10 (pack, squeeze, crunch, squash, ARC 7 trimmed) and PAK methods 10–11 (crush, distill)
 - ARJ methods 1–4 and ARJZ (standard LZH and extended DEFLATE)
 - Compact Pro (RLE, LZH+RLE)
 - DiskDoubler (ADn LZSS, DDn block Huffman LZ77, adaptive Huffman, Stac LZS, Compact Pro, LZW)

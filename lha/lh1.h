@@ -25,4 +25,15 @@
 
 AARU_EXPORT int AARU_CALL lha_decompress_lh1(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf, size_t *out_len);
 
+/* LZHUF variants sharing the -lh1- adaptive Huffman decoder */
+typedef enum
+{
+    LH1_VARIANT_LHA  = 0, /* LHA -lh1-: stops at the expected size, LArc-style window preset */
+    LH1_VARIANT_ARC7 = 1  /* SEA ARC 7 method 10: symbol 256 ends the stream, 58 spaces preset */
+} lh1_variant;
+
+/* Returns AARU_ERROR_NONE or an AARU_ERROR_* code. *out_len is the capacity on entry, the bytes written on return. */
+AARU_LOCAL int lh1_decode(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf, size_t *out_len,
+                          lh1_variant variant);
+
 #endif /* AARU_COMPRESSION_NATIVE__LHA_LH1_H_ */

@@ -196,48 +196,73 @@ static void lh1_update(lh1_tree *tree, lh1_node *node)
     }
 }
 
-AARU_EXPORT int AARU_CALL lha_decompress_lh1(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf, size_t *out_len)
+/* Window size of LZHUF: matches reach at most 4096 bytes back. */
+#define LH1_WINDOW_SIZE 4096
+
+/* Number of spaces SEA ARC 7 places in the window just before the first output byte. */
+#define ARC7_PRESET_SPACES 58
+
+/* ARC 7 method 10 reserves symbol 256 as end of stream, so match lengths start at symbol 257. */
+#define ARC7_EOF_SYMBOL 0x100
+
+static void lh1_preset_window(lha_lzss *lzss, lh1_variant variant)
+{
+    int i;
+
+    if(variant == LH1_VARIANT_ARC7)
+    {
+        /* Everything else stays zero; the encoder never references it. */
+        memset(&lzss->window[LH1_WINDOW_SIZE - ARC7_PRESET_SPACES], ' ', ARC7_PRESET_SPACES);
+        return;
+    }
+
+    /* LHA pre-fills the window with a specific pattern */
+    for(i = 0; i < 256; i++) memset(&lzss->window[i * 13 + 18], i, 13);
+
+    for(i = 0; i < 256; i++) lzss->window[256 * 13 + 18 + i] = (uint8_t)i;
+
+    for(i = 0; i < 256; i++) lzss->window[256 * 13 + 256 + 18 + i] = (uint8_t)(255 - i);
+
+    memset(&lzss->window[256 * 13 + 512 + 18], 0, 128);
+    memset(&lzss->window[256 * 13 + 512 + 128 + 18], ' ', 128 - 18);
+}
+
+AARU_LOCAL int lh1_decode(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf, size_t *out_len, lh1_variant variant)
 {
     lha_bitio        bitio;
     lha_lzss         lzss;
     lh1_tree         tree;
     lha_prefix_code *distancecode;
     size_t           expected;
-    int              i;
+    int              result = AARU_ERROR_NONE;
+    int              arc7   = variant == LH1_VARIANT_ARC7;
 
     static const int dist_lengths[64] = {3, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6,
                                          6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7,
                                          7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
                                          8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8};
 
-    if(!in_buf || !out_buf || !out_len || in_len == 0) return -1;
+    if(!in_buf || !out_buf || !out_len || in_len == 0) return AARU_ERROR_INVALID_ARGUMENT;
 
     expected = *out_len;
 
-    if(!lha_lzss_init(&lzss, 4096, out_buf, expected)) return -1;
+    if(!lha_lzss_init(&lzss, LH1_WINDOW_SIZE, out_buf, expected)) return AARU_ERROR_NO_MEMORY;
 
-    /* Pre-fill window with specific pattern */
-    for(i = 0; i < 256; i++) memset(&lzss.window[i * 13 + 18], i, 13);
-
-    for(i = 0; i < 256; i++) lzss.window[256 * 13 + 18 + i] = (uint8_t)i;
-
-    for(i = 0; i < 256; i++) lzss.window[256 * 13 + 256 + 18 + i] = (uint8_t)(255 - i);
-
-    memset(&lzss.window[256 * 13 + 512 + 18], 0, 128);
-    memset(&lzss.window[256 * 13 + 512 + 128 + 18], ' ', 128 - 18);
+    lh1_preset_window(&lzss, variant);
 
     distancecode = lha_prefix_code_from_lengths(dist_lengths, 64, 8, true);
 
     if(!distancecode)
     {
         lha_lzss_cleanup(&lzss);
-        return -1;
+        return AARU_ERROR_NO_MEMORY;
     }
 
     lha_bitio_init(&bitio, in_buf, in_len);
     lh1_init_tree(&tree);
 
-    while(lzss.out_pos < expected && !lha_bitio_at_eof(&bitio))
+    /* LHA stops when the expected size is reached; ARC 7 runs until its end-of-stream symbol */
+    while(arc7 || (lzss.out_pos < expected && !lha_bitio_at_eof(&bitio)))
     {
         /* Traverse adaptive Huffman tree */
         lh1_node *node = tree.nodes[0]; /* root */
@@ -252,22 +277,49 @@ AARU_EXPORT int AARU_CALL lha_decompress_lh1(const uint8_t *in_buf, size_t in_le
             if(!node) break;
         }
 
-        if(!node) break;
+        if(!node || (arc7 && bitio.overrun))
+        {
+            if(arc7) result = AARU_ERROR_FAILURE;
+            break;
+        }
 
         lh1_update(&tree, node);
 
+        if(arc7 && node->value == ARC7_EOF_SYMBOL) break;
+
         if(node->value < 0x100)
         {
+            if(arc7 && lzss.out_pos >= expected)
+            {
+                result = AARU_ERROR_BUFFER_TOO_SMALL;
+                break;
+            }
+
             /* Literal */
             lha_lzss_emit_literal(&lzss, (uint8_t)node->value);
         }
         else
         {
             /* Match */
-            int length   = node->value - 0x100 + 3;
+            int length   = node->value - (arc7 ? ARC7_EOF_SYMBOL + 1 : 0x100) + 3;
             int highbits = lha_prefix_code_decode(&bitio, distancecode);
             int lowbits  = (int)lha_bitio_next_bits(&bitio, 6);
             int offset   = (highbits << 6) + lowbits + 1;
+
+            if(arc7)
+            {
+                if(highbits < 0 || bitio.overrun)
+                {
+                    result = AARU_ERROR_FAILURE;
+                    break;
+                }
+
+                if((size_t)length > expected - lzss.out_pos)
+                {
+                    result = AARU_ERROR_BUFFER_TOO_SMALL;
+                    break;
+                }
+            }
 
             lha_lzss_emit_match(&lzss, offset, length);
         }
@@ -276,5 +328,13 @@ AARU_EXPORT int AARU_CALL lha_decompress_lh1(const uint8_t *in_buf, size_t in_le
     *out_len = lzss.out_pos;
     lha_prefix_code_free(distancecode);
     lha_lzss_cleanup(&lzss);
-    return 0;
+    return result;
+}
+
+AARU_EXPORT int AARU_CALL lha_decompress_lh1(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf, size_t *out_len)
+{
+    int result = lh1_decode(in_buf, in_len, out_buf, out_len, LH1_VARIANT_LHA);
+
+    /* Keep the historical contract of this export: -1 on any failure */
+    return result == AARU_ERROR_NONE ? 0 : -1;
 }

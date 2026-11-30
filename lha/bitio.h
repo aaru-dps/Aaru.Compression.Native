@@ -31,6 +31,7 @@ typedef struct lha_bitio
     uint32_t       bits;
     unsigned int   numbits;
     bool           eof;
+    bool           overrun; /* Set when more bits were consumed than the buffer holds */
 } lha_bitio;
 
 void         lha_bitio_init(lha_bitio *self, const uint8_t *buffer, size_t length);

@@ -220,11 +220,15 @@ AARU_EXPORT int32_t AARU_CALL arc_decompress_crunch_dynamic(const uint8_t *src_b
 AARU_EXPORT int32_t AARU_CALL arc_decompress_squash(const uint8_t *src_buffer, size_t src_size, uint8_t *dst_buffer,
                                                     size_t *dst_size);
 
-/* ARC/PAK Method 10: LZW (crush) */
+/* ARC Method 10: LZHUF followed by non-repeat packing (ARC 7.x "Trimmed") */
+AARU_EXPORT int32_t AARU_CALL arc_decompress_trimmed(const uint8_t *src_buffer, size_t src_size, uint8_t *dst_buffer,
+                                                     size_t *dst_size);
+
+/* PAK Method 10: LZW (crush) */
 AARU_EXPORT int32_t AARU_CALL pak_decompress_crush(const uint8_t *src_buffer, size_t src_size, uint8_t *dst_buffer,
                                                    size_t *dst_size);
 
-/* ARC/PAK Method 11: LZSS (distill) */
+/* PAK Method 11: LZSS (distill) */
 AARU_EXPORT int32_t AARU_CALL pak_decompress_distill(const uint8_t *src_buffer, size_t src_size, uint8_t *dst_buffer,
                                                      size_t *dst_size);
 

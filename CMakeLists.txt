@@ -135,7 +135,7 @@ add_library("Aaru.Compression.Native" SHARED library.c lzip.c flac.c flac.h
             apple/adc.c apple/adc.h apple/apple_rle.c apple/apple_rle.h apple/apple_lzh.c apple/apple_lzh.h
             apple/kencode.c apple/kencode.h
             zoo/lzd.c zoo/lzd.h zoo/lzh.c zoo/decode.c zoo/huf.c zoo/io.c zoo/lh5.c zoo/lh5.h zoo/lzh.h zoo/ar.h zoo/maketbl.c
-            arc/pack.c arc/squeeze.c arc/crunch.c arc/lzw.c
+            arc/pack.c arc/squeeze.c arc/crunch.c arc/lzw.c arc/pack.h arc/trimmed.c
             pak/crush.c pak/distill.c pak/bitstream.c pak/bitstream.h pak/lzw.c pak/lzw.h pak/prefixcode.c
             pak/prefixcode.h
             ha/acoder.c
