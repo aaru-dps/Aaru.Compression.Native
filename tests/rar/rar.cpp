@@ -338,3 +338,53 @@ TEST_F(rar50M5Fixture, rar50_m5_decompress)
     free(outBuf);
     EXPECT_EQ(crc, (uint32_t)RAR50_OBJ2_CRC32);
 }
+
+/* ── RAR 5.0 method 5 (Calgary geo, Delta filter whose data a match expands into) ── */
+
+#define RAR50_GEO_CRC32    0x4d3a6ed0
+#define RAR50_GEO_ORIGSIZE 102400
+#define RAR50_GEO_WINSIZE  1048576 /* 1MB dictionary */
+
+class rar50GeoFixture : public ::testing::Test
+{
+  protected:
+    uint8_t *buffer;
+    size_t   srcLen;
+
+    void SetUp() override
+    {
+        char cwd[PATH_MAX];
+        getcwd(cwd, PATH_MAX);
+        char path[PATH_MAX];
+        snprintf(path, PATH_MAX, "%s/data/rar50_geo.bin", cwd);
+
+        FILE *f = fopen(path, "rb");
+        ASSERT_NE(f, nullptr) << "Cannot open " << path;
+        fseek(f, 0, SEEK_END);
+        srcLen = (size_t)ftell(f);
+        fseek(f, 0, SEEK_SET);
+        buffer = (uint8_t *)malloc(srcLen);
+        ASSERT_NE(buffer, nullptr);
+        fread(buffer, 1, srcLen, f);
+        fclose(f);
+    }
+
+    void TearDown() override { free(buffer); }
+};
+
+/* A match expands past the start of a Delta filter, the filter must not be applied until all of its data is
+ * expanded */
+TEST_F(rar50GeoFixture, rar50_geo_decompress)
+{
+    size_t   destLen = RAR50_GEO_ORIGSIZE;
+    uint8_t *outBuf  = (uint8_t *)malloc(RAR50_GEO_ORIGSIZE);
+    ASSERT_NE(outBuf, nullptr);
+
+    int err = rar50_decompress(buffer, srcLen, outBuf, &destLen, RAR50_GEO_WINSIZE);
+    EXPECT_EQ(err, 0);
+    EXPECT_EQ(destLen, (size_t)RAR50_GEO_ORIGSIZE);
+
+    uint32_t crc = crc32_data(outBuf, RAR50_GEO_ORIGSIZE);
+    free(outBuf);
+    EXPECT_EQ(crc, (uint32_t)RAR50_GEO_CRC32);
+}
