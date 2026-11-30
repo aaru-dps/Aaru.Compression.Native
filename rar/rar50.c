@@ -128,6 +128,10 @@ static int flush_output(rar50_ctx_t *ctx, int64_t flush_end)
             /* Sanity check */
             if(ctx->out_pos + flen > ctx->out_size) return -1;
 
+            /* A match can expand past the filter start, but the filter needs all of its data expanded first, the
+             * main loop will expand the rest and flush again */
+            if((int64_t)(ctx->out_pos + flen) > flush_end) break;
+
             /* Allocate temp buffer and copy from LZSS window */
             uint8_t *tmp = (uint8_t *)malloc(flen);
             if(!tmp) return -1;
@@ -507,6 +511,9 @@ AARU_EXPORT int AARU_CALL rar50_decompress(const uint8_t *in_buf, size_t in_len,
 
             if(expand_to_position(&ctx, target) != 0) goto fail;
             if(flush_output(&ctx, ctx.lzss.position) != 0) goto fail;
+
+            /* Input ended before all the filtered data could be expanded */
+            if((int64_t)ctx.out_pos == pos) goto fail;
         }
         else
         {
