@@ -258,7 +258,6 @@ fi
 
 ## Mac OS X (arm64 and x64)
 if [[ ${OS_NAME} == Darwin ]]; then
-    rm -rf build/osx-x64
     mkdir -p build/osx-x64
     cd build/osx-x64
     cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DAARU_BUILD_PACKAGE=1 -DAARU_MACOS_TARGET_ARCH=x86_64 \
@@ -279,11 +278,14 @@ if [[ ${OS_NAME} == Darwin ]]; then
     mv build/osx-arm64/libAaru.Compression.Native.dylib runtimes/osx-arm64/native
 fi
 
-# Big-endian targets are disabled; make sure binaries from earlier builds are not packaged.
-rm -rf runtimes/linux-mips64 runtimes/linux-s390x
+if [[ ${MAC_ONLY} == 0 ]]; then
+    # Big-endian targets are disabled, do not package stale binaries from older builds
+    rm -rf runtimes/linux-mips64 runtimes/linux-s390x
+
+    nuget pack
+fi
 
 # TODO: "linux-musl-x64"
 # TODO: "linux-musl-x86"
 
-nuget pack
 
