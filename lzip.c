@@ -136,7 +136,8 @@ static int32_t lzip_encode(uint8_t *dst_buffer, int32_t dst_size, const uint8_t 
     int           rd;
 
     // Initialize the decoder
-    ctx    = LZ_compress_open(dictionary_size, match_len_limit, src_size);
+    // The last parameter is the size limit of the compressed member, not the size of the input
+    ctx    = LZ_compress_open(dictionary_size, match_len_limit, INT64_MAX);
     lz_err = LZ_compress_errno(ctx);
 
     if(lz_err != LZ_ok)

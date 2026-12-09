@@ -169,3 +169,49 @@ TEST_F(lzipFixture, lzipCompress)
 
     EXPECT_EQ(decmp_crc, original_crc);
 }
+
+static void lzip_round_trip(const uint8_t *original, size_t original_len)
+{
+    size_t cmp_len      = original_len * 2 + 4096;
+    auto  *cmp_buffer   = (uint8_t *)malloc(cmp_len);
+    auto  *decmp_buffer = (uint8_t *)malloc(original_len + 4096);
+    size_t decmp_len    = original_len + 4096;
+
+    ASSERT_EQ(AARU_lzip_encode_buffer(original, original_len, cmp_buffer, &cmp_len, 1048576, 273), 0);
+    ASSERT_EQ(AARU_lzip_decode_buffer(cmp_buffer, cmp_len, decmp_buffer, &decmp_len), 0);
+
+    EXPECT_EQ(decmp_len, original_len);
+    if(decmp_len == original_len) { EXPECT_EQ(memcmp(original, decmp_buffer, original_len), 0); }
+
+    free(cmp_buffer);
+    free(decmp_buffer);
+}
+
+// A single 512 byte sector
+TEST(lzipSmall, roundTripSector)
+{
+    uint8_t original[512];
+
+    for(size_t i = 0; i < sizeof(original); i++) original[i] = (uint8_t)(i & 0x1F);
+
+    lzip_round_trip(original, sizeof(original));
+}
+
+// Data that does not compress: the stream comes out larger than the input
+TEST(lzipSmall, roundTripIncompressible)
+{
+    const size_t len      = 65536;
+    auto        *original = (uint8_t *)malloc(len);
+    uint32_t     seed     = 0x9E3779B9;
+
+    for(size_t i = 0; i < len; i++)
+    {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        original[i] = (uint8_t)(seed >> 11);
+    }
+
+    lzip_round_trip(original, len);
+    free(original);
+}
