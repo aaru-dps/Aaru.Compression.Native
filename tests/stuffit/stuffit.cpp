@@ -466,3 +466,30 @@ TEST(StuffitLzah, stuffit_lzah)
     free(buf);
     EXPECT_EQ(crc, (uint32_t)LZAH_CRC32);
 }
+
+/* ---- StuffIt method 14: block Huffman LZSS ("Installer") ---- */
+
+/* Two blocks, each with its own pair of trees, and matches up to 2000 bytes long. Checked to extract with
+ * The Unarchiver. */
+#define METHOD14_SIZE     23197
+#define METHOD14_ORIGSIZE 73895
+#define METHOD14_CRC32    0x2717D2C4
+
+TEST(StuffitMethod14, stuffit_method14)
+{
+    uint8_t *buf = load_test_file("stuffit_method14.bin", METHOD14_SIZE);
+    ASSERT_NE(buf, nullptr);
+
+    size_t destLen = METHOD14_ORIGSIZE;
+    auto  *outBuf  = (uint8_t *)malloc(METHOD14_ORIGSIZE);
+
+    auto err = AARU_stuffit_method14_decode_buffer(buf, METHOD14_SIZE, outBuf, &destLen);
+
+    EXPECT_EQ(err, 0);
+    EXPECT_EQ(destLen, (size_t)METHOD14_ORIGSIZE);
+
+    auto crc = crc32_data(outBuf, destLen);
+    free(outBuf);
+    free(buf);
+    EXPECT_EQ(crc, (uint32_t)METHOD14_CRC32);
+}

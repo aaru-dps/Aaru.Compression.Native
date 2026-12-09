@@ -195,6 +195,9 @@ file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/stuffit_arsenic.bin
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/stuffit_lzah.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/stuffit_method14.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/stuffit_shrinkwrap.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 

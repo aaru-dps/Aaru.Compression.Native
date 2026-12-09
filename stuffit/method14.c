@@ -194,9 +194,6 @@ static void m14_read_tree(StuffitBitReaderLE *br, uint16_t codesize, uint8_t *co
         }
     }
 
-    /* Align to byte boundary */
-    stuffit_bits_le_init(br, br->data, br->data_len);
-    br->byte_pos  = (br->byte_pos); /* already tracking position */
     /* The original aligns the IO to byte boundary after reading the tree.
        With our bit reader, remaining bits in the buffer are discarded. */
     br->bits_left = 0;
