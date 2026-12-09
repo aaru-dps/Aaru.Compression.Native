@@ -25,6 +25,7 @@
 #include "3rdparty/bzip2/bzlib.h"
 #include "3rdparty/lz4/lib/lz4.h"
 #include "3rdparty/lzfse/src/lzfse.h"
+#include "3rdparty/lzfse/src/lzfse_internal.h"
 #include "3rdparty/lzfse/src/lzvn_decode_base.h"
 #include "3rdparty/lzfse/src/lzvn_encode_base.h"
 #include "3rdparty/lzma/C/7zCrc.h"
@@ -174,28 +175,17 @@ AARU_EXPORT int32_t AARU_CALL AARU_lzvn_decode_buffer(const uint8_t *src_buffer,
 AARU_EXPORT int32_t AARU_CALL AARU_lzvn_encode_buffer(const uint8_t *src_buffer, size_t src_size, uint8_t *dst_buffer,
                                                       size_t *dst_size, void *scratch_buffer)
 {
-    lzvn_encoder_state state;
+    size_t written;
 
-    if(!src_buffer || !dst_buffer || !dst_size) return AARU_ERROR_INVALID_ARGUMENT;
+    if(!src_buffer || !dst_buffer || !dst_size || !scratch_buffer) return AARU_ERROR_INVALID_ARGUMENT;
 
-    memset(&state, 0, sizeof(state));
+    // Encodes the whole input, including the trailing literals and the end of stream marker. Returns 0 if it did not
+    // fit in the destination buffer.
+    written = lzvn_encode_buffer(dst_buffer, *dst_size, src_buffer, src_size, scratch_buffer);
 
-    state.src             = src_buffer;
-    state.src_begin       = 0;
-    state.src_end         = (lzvn_offset)src_size;
-    state.src_current     = 0;
-    state.src_current_end = (lzvn_offset)src_size - LZVN_ENCODE_MIN_MARGIN;
-    state.src_literal     = 0;
+    if(written == 0) return AARU_ERROR_FAILURE;
 
-    state.dst       = dst_buffer;
-    state.dst_begin = dst_buffer;
-    state.dst_end   = dst_buffer + *dst_size;
-
-    state.table = (lzvn_encode_entry_type *)scratch_buffer;
-
-    lzvn_encode(&state);
-
-    *dst_size = (size_t)(state.dst - dst_buffer);
+    *dst_size = written;
     return AARU_ERROR_NONE;
 }
 

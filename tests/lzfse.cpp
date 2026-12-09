@@ -130,3 +130,53 @@ TEST_F(lzfseFixture, lzfseCompress)
 
     EXPECT_EQ(decmp_crc, original_crc);
 }
+
+// LZVN round trip: everything that goes into the encoder must come back out of the decoder
+static void lzvn_round_trip(const uint8_t *original, size_t original_len)
+{
+    size_t  cmp_len      = original_len * 2 + 4096;
+    auto   *cmp_buffer   = (uint8_t *)malloc(cmp_len);
+    auto   *decmp_buffer = (uint8_t *)malloc(original_len + 4096);
+    auto   *scratch      = malloc(1048576);
+    size_t  decmp_len    = original_len + 4096;
+
+    ASSERT_EQ(AARU_lzvn_encode_buffer(original, original_len, cmp_buffer, &cmp_len, scratch), 0);
+    ASSERT_EQ(AARU_lzvn_decode_buffer(cmp_buffer, cmp_len, decmp_buffer, &decmp_len), 0);
+
+    EXPECT_EQ(decmp_len, original_len);
+    if(decmp_len == original_len) { EXPECT_EQ(memcmp(original, decmp_buffer, original_len), 0); }
+
+    free(cmp_buffer);
+    free(decmp_buffer);
+    free(scratch);
+}
+
+TEST(lzvn, roundTripText)
+{
+    const size_t len      = 65536;
+    auto        *original = (uint8_t *)malloc(len);
+    const char  *phrase   = "The quick brown fox jumps over the lazy dog. ";
+    const size_t plen     = strlen(phrase);
+
+    for(size_t i = 0; i < len; i++) original[i] = (uint8_t)(phrase[i % plen] + (i / 4096));
+
+    lzvn_round_trip(original, len);
+    free(original);
+}
+
+TEST(lzvn, roundTripSector)
+{
+    uint8_t  original[512];
+    uint32_t seed = 0x12345678;
+
+    // Half pseudo-random, half repeated, like a sector with a small directory in it
+    for(size_t i = 0; i < 256; i++)
+    {
+        seed        = seed * 1664525 + 1013904223;
+        original[i] = (uint8_t)(seed >> 24);
+    }
+
+    for(size_t i = 256; i < 512; i++) original[i] = (uint8_t)(i & 7);
+
+    lzvn_round_trip(original, sizeof(original));
+}
