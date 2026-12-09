@@ -126,6 +126,15 @@ file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arj_m4.bin
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arjz_default.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arjz_v55_multimedia.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arjz_v55_exe32.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arjz_v55_exediff.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/arjz_v55_new.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 

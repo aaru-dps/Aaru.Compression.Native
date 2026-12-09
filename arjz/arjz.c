@@ -60,7 +60,8 @@
 #define BMAX  16
 #define N_MAX 512
 
-#define MAX_MMDIST 4
+#define MAX_MMDIST  4
+#define MIN_MMBLOCK 0 /* Minimum items in a multimedia block */
 
 /* Huffman table entry */
 typedef struct arjz_huft
@@ -93,6 +94,7 @@ typedef struct
     size_t   out_pos;
 
     /* Sliding window */
+    uint8_t *window_base; /* Allocation: the window has room for a multimedia item before and after it */
     uint8_t *window;
     size_t   window_size;
     size_t   window_mask;
@@ -100,7 +102,7 @@ typedef struct
     size_t   lastwp;
 
     /* MM block state */
-    size_t   mmstart;
+    ptrdiff_t mmstart; /* May be before the window start once the window has wrapped around */
     unsigned mmdist;
     unsigned mmcount;
     unsigned mmtype;
@@ -110,8 +112,7 @@ typedef struct
     unsigned exediff;
     size_t   filesize;
     size_t   filepos;
-    char     hold[5];
-    int      bytes_on_hold;
+    int      error;
 
     /* Stream parameters */
     uint32_t md4;
@@ -554,125 +555,194 @@ static int32_t arjz_untranslate(int32_t n, int32_t pos, int32_t fsize)
     return n;
 }
 
-static void arjz_e8_process(arjz_ctx *ctx, uint8_t *buf, size_t len)
+/* Turns the absolute CALL/JMP targets of a 32 bit executable back into relative ones, as UNARJZ's
+ * untranslate_buffer() does. UNARJZ does it buffer by buffer, holding back an instruction cut by the end of one; here
+ * the whole file is in the output buffer, so it is done in one pass once decoding has ended. An opcode in the last
+ * four bytes of the file has no operand and is left alone. */
+static void arjz_e8_untranslate(uint8_t *buf, size_t len, size_t filesize)
 {
     size_t i = 0;
 
-    while(i < len)
+    while(i + 5 <= len)
     {
         if(buf[i] == 0xE8 || buf[i] == 0xE9)
         {
-            if(i + 5 <= len)
-            {
-                int32_t pos = (int32_t)(ctx->filepos + i + 5);
-                int32_t val;
-                memcpy(&val, buf + i + 1, 4);
-                val = arjz_untranslate(val, pos, (int32_t)ctx->filesize);
-                memcpy(buf + i + 1, &val, 4);
-                i += 5;
-                continue;
-            }
+            uint32_t u = (uint32_t)buf[i + 1] | ((uint32_t)buf[i + 2] << 8) | ((uint32_t)buf[i + 3] << 16) |
+                         ((uint32_t)buf[i + 4] << 24);
+            u = (uint32_t)arjz_untranslate((int32_t)u, (int32_t)(i + 5), (int32_t)filesize);
+
+            buf[i + 1] = (uint8_t)u;
+            buf[i + 2] = (uint8_t)(u >> 8);
+            buf[i + 3] = (uint8_t)(u >> 16);
+            buf[i + 4] = (uint8_t)(u >> 24);
+            i += 5;
         }
-        i++;
+        else
+            i++;
     }
 }
 
-/* ---- MM block write-out ---- */
+/* ---- Write-out ---- */
 
-static void arjz_apply_mm(arjz_ctx *ctx, uint8_t *buf, size_t start, size_t bytes)
+static void arjz_write(arjz_ctx *ctx, const uint8_t *buf, size_t bytes)
 {
-    if(ctx->mmcount > 0 && start < bytes)
-    {
-        uint8_t *mm_start = buf + start;
-        unsigned cnt      = (bytes - start) / ctx->mmdist + 1;
+    size_t count = bytes;
 
-        if(cnt <= 1) return;
+    if(count > ctx->out_len - ctx->out_pos) count = ctx->out_len - ctx->out_pos;
+
+    memcpy(ctx->out_buf + ctx->out_pos, buf, count);
+    ctx->out_pos += count;
+    ctx->filepos += bytes;
+}
+
+/* Writes window[lastwp..end) to the output, as UNARJZ's inflate_writeout() does. The window holds the data as it
+ * was compressed, that is with multimedia blocks and EXE relocations stored as differences, because later matches
+ * refer to it in that form. So the differences are undone in place, the data written, and the window put back. */
+static void arjz_flush(arjz_ctx *ctx, size_t end)
+{
+    uint8_t *buffer = ctx->window + ctx->lastwp;
+    size_t   bytes  = end - ctx->lastwp;
+
+    ctx->lastwp = end;
+
+    if(ctx->exediff)
+    {
+        /* Relocation table of a DOS executable, stored as differences */
+        ctx->exediff = 0;
+
+        if(bytes < 0x1A)
+        {
+            ctx->error = 1;
+            arjz_write(ctx, buffer, bytes);
+            return;
+        }
+
+        unsigned n      = (unsigned)buffer[6] | ((unsigned)buffer[7] << 8);
+        unsigned offset = (unsigned)buffer[0x18] | ((unsigned)buffer[0x19] << 8);
+        unsigned look   = bytes > 32768u ? 32768u : (unsigned)bytes;
+
+        if(offset > look)
+        {
+            ctx->error = 1;
+            arjz_write(ctx, buffer, bytes);
+            return;
+        }
+
+        if(n > (look - offset) / 4)
+        {
+            if(look < 32768u)
+            {
+                ctx->error = 1;
+                arjz_write(ctx, buffer, bytes);
+                return;
+            }
+
+            n = (look - offset) / 4;
+        }
+
+        arjz_undiff4(buffer + offset, n, 4);
+        arjz_write(ctx, buffer, bytes);
+        arjz_diff4(buffer + offset, n, 4);
+        return;
+    }
+
+    if(ctx->mmcount)
+    {
+        uint8_t  *start = ctx->window + ctx->mmstart;
+        ptrdiff_t rel   = start - buffer;
+        unsigned  dist  = ctx->mmdist;
+
+        /* The block has to start inside this buffer, or up to two items before it */
+        if(rel < -(ptrdiff_t)(dist * 2) || rel >= (ptrdiff_t)bytes)
+        {
+            arjz_write(ctx, buffer, bytes);
+            return;
+        }
+
+        unsigned avail = (unsigned)((buffer + bytes) - start) / dist;
+        unsigned cnt   = avail + 1;
+
+        if(cnt <= 1)
+        {
+            arjz_write(ctx, buffer, bytes);
+            return;
+        }
+
         if(cnt > ctx->mmcount) cnt = ctx->mmcount;
 
-        /* Save delta values before undiff */
-        char mmtmp[MAX_MMDIST];
-        memcpy(mmtmp, mm_start, ctx->mmdist);
+        /* For blocks split over several buffers, mmtmp keeps the stored value (a difference) and mmvalue the
+           value really written (the partial sum) at the first position of the continuation */
+        uint8_t mmtmp[MAX_MMDIST];
+        memcpy(mmtmp, start, dist);
 
-        if(ctx->mmtype == 2) memcpy(mm_start, ctx->mmvalue, ctx->mmdist);
+        if(ctx->mmtype == 2) memcpy(start, ctx->mmvalue, dist);
 
-        switch(ctx->mmdist)
+        switch(dist)
         {
             case 1:
-                arjz_undiff1(mm_start, cnt, ctx->mmdist);
+                arjz_undiff1(start, cnt, dist);
                 break;
             case 2:
-                arjz_undiff2(mm_start, cnt, ctx->mmdist);
+                arjz_undiff2(start, cnt, dist);
                 break;
             case 3:
-                arjz_undiff1(mm_start, cnt, ctx->mmdist);
-                arjz_undiff1(mm_start + 1, cnt, ctx->mmdist);
-                arjz_undiff1(mm_start + 2, cnt, ctx->mmdist);
+                arjz_undiff1(start, cnt, dist);
+                arjz_undiff1(start + 1, cnt, dist);
+                arjz_undiff1(start + 2, cnt, dist);
                 break;
             case 4:
-                arjz_undiff4(mm_start, cnt, ctx->mmdist);
+                arjz_undiff4(start, cnt, dist);
                 break;
         }
 
-        /* Save partial sum for continuation */
-        memcpy(ctx->mmvalue, mm_start + (cnt - 2) * ctx->mmdist, ctx->mmdist);
+        memcpy(ctx->mmvalue, start + (size_t)(cnt - 2) * dist, dist);
 
-        /* Re-apply diff for continued processing */
-        switch(ctx->mmdist)
+        arjz_write(ctx, buffer, bytes);
+
+        switch(dist)
         {
             case 1:
-                arjz_diff1(mm_start, cnt, ctx->mmdist);
+                arjz_diff1(start, cnt, dist);
                 break;
             case 2:
-                arjz_diff2(mm_start, cnt, ctx->mmdist);
+                arjz_diff2(start, cnt, dist);
                 break;
             case 3:
-                arjz_diff1(mm_start, cnt, ctx->mmdist);
-                arjz_diff1(mm_start + 1, cnt, ctx->mmdist);
-                arjz_diff1(mm_start + 2, cnt, ctx->mmdist);
+                arjz_diff1(start, cnt, dist);
+                arjz_diff1(start + 1, cnt, dist);
+                arjz_diff1(start + 2, cnt, dist);
                 break;
             case 4:
-                arjz_diff4(mm_start, cnt, ctx->mmdist);
+                arjz_diff4(start, cnt, dist);
                 break;
         }
 
-        memcpy(mm_start, mmtmp, ctx->mmdist);
+        memcpy(start, mmtmp, dist);
 
-        if((bytes - start) / ctx->mmdist >= ctx->mmcount)
+        if(avail >= ctx->mmcount)
             ctx->mmcount = 0;
         else
         {
             ctx->mmcount -= cnt - 2;
-            ctx->mmstart += (cnt - 2) * ctx->mmdist;
+            ctx->mmstart += (ptrdiff_t)(cnt - 2) * dist;
             ctx->mmtype = 2;
         }
+
+        return;
     }
+
+    arjz_write(ctx, buffer, bytes);
 }
 
-/* ---- Flush window to output ---- */
-
-static void arjz_flush(arjz_ctx *ctx, size_t end)
+/* Called when the window is full: writes it out and starts again at its beginning, keeping the last bytes in front
+ * of it for a multimedia block that goes on */
+static void arjz_wrap(arjz_ctx *ctx, size_t *wp)
 {
-    size_t   count = end - ctx->lastwp;
-    uint8_t *src   = ctx->window + ctx->lastwp;
-
-    /* Apply MM block processing */
-    if(ctx->mmcount)
-    {
-        unsigned mm_rel = 0;
-        if(ctx->mmstart >= ctx->lastwp) mm_rel = ctx->mmstart - ctx->lastwp;
-        arjz_apply_mm(ctx, src, mm_rel, count);
-    }
-
-    /* Apply E8/E9 processing */
-    if(ctx->exediff) arjz_e8_process(ctx, src, count);
-
-    /* Copy to output */
-    if(ctx->out_pos + count > ctx->out_len) count = ctx->out_len - ctx->out_pos;
-
-    memcpy(ctx->out_buf + ctx->out_pos, src, count);
-    ctx->out_pos += count;
-    ctx->filepos += count;
-    ctx->lastwp = end;
+    arjz_flush(ctx, ctx->window_size);
+    memcpy(ctx->window - MAX_MMDIST * 2, ctx->window + ctx->window_size - MAX_MMDIST * 2, MAX_MMDIST * 2);
+    *wp         = 0;
+    ctx->lastwp = 0;
+    ctx->mmstart -= (ptrdiff_t)ctx->window_size;
 }
 
 /* ---- Window management ---- */
@@ -684,10 +754,7 @@ static void arjz_output_char(arjz_ctx *ctx, size_t *wp, uint8_t c)
 
     if(*wp >= ctx->window_size)
     {
-        arjz_flush(ctx, ctx->window_size);
-        *wp          = 0;
-        ctx->lastwp  = 0;
-        ctx->mmstart = 0;
+        arjz_wrap(ctx, wp);
     }
 }
 
@@ -704,10 +771,7 @@ static void arjz_output_string(arjz_ctx *ctx, size_t *wp, uint32_t dist, unsigne
 
         if(*wp >= ctx->window_size)
         {
-            arjz_flush(ctx, ctx->window_size);
-            *wp          = 0;
-            ctx->lastwp  = 0;
-            ctx->mmstart = 0;
+            arjz_wrap(ctx, wp);
         }
     }
 }
@@ -786,7 +850,7 @@ static int arjz_inflate_codes(arjz_ctx *ctx, arjz_huft *tl, arjz_huft *td, int b
             ctx->mmdist = 1 + ((unsigned)ctx->bb & 3);
             ctx->bb >>= 2;
             ctx->bk -= 2;
-            ctx->mmstart = w - ctx->mmdist;
+            ctx->mmstart = (ptrdiff_t)w - (ptrdiff_t)ctx->mmdist;
 
             /* Decode MM count using distance table */
             if(arjz_needbits(ctx, (unsigned)bd) < 0) return -1;
@@ -809,6 +873,7 @@ static int arjz_inflate_codes(arjz_ctx *ctx, arjz_huft *tl, arjz_huft *td, int b
             ctx->mmcount = t->v.n + ((unsigned)ctx->bb & arjz_mask[e]);
             ctx->bb >>= e;
             ctx->bk -= e;
+            ctx->mmcount += MIN_MMBLOCK - 1; /* 1 is the minimum distance */
 
             ctx->mmtype = 1;
         }
@@ -1035,8 +1100,8 @@ static int arjz_inflate_packed(arjz_ctx *ctx, int is_static)
 
 /* ---- Main inflate entry point ---- */
 
-AARU_EXPORT int AARU_CALL arjz_decompress_buffer(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf,
-                                                 size_t *out_len, size_t orig_size)
+static int arjz_decompress(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf, size_t *out_len, size_t orig_size,
+                           int executable32)
 {
     arjz_ctx ctx;
     int      last_block;
@@ -1059,14 +1124,15 @@ AARU_EXPORT int AARU_CALL arjz_decompress_buffer(const uint8_t *in_buf, size_t i
         ctx.window_mask = ws - 1;
     }
 
-    ctx.window = (uint8_t *)calloc(ctx.window_size + MAX_MMDIST * 2, 1);
-    if(!ctx.window) return -1;
+    ctx.window_base = (uint8_t *)calloc(ctx.window_size + MAX_MMDIST * 4, 1);
+    if(!ctx.window_base) return -1;
+    ctx.window = ctx.window_base + MAX_MMDIST * 2;
 
     ctx.pool_size = ARJZ_POOL_SIZE;
     ctx.pool      = (uint8_t *)malloc(ctx.pool_size);
     if(!ctx.pool)
     {
-        free(ctx.window);
+        free(ctx.window_base);
         return -1;
     }
 
@@ -1108,7 +1174,7 @@ AARU_EXPORT int AARU_CALL arjz_decompress_buffer(const uint8_t *in_buf, size_t i
         if(ret != 0)
         {
             free(ctx.pool);
-            free(ctx.window);
+            free(ctx.window_base);
             return -1;
         }
     } while(!last_block);
@@ -1116,8 +1182,20 @@ AARU_EXPORT int AARU_CALL arjz_decompress_buffer(const uint8_t *in_buf, size_t i
     /* Flush remaining data */
     if(ctx.wp != ctx.lastwp) arjz_flush(&ctx, ctx.wp);
 
+    if(executable32 && !ctx.error) arjz_e8_untranslate(out_buf, ctx.out_pos, orig_size);
+
     *out_len = ctx.out_pos;
     free(ctx.pool);
-    free(ctx.window);
-    return 0;
+    free(ctx.window_base);
+    return ctx.error ? -1 : 0;
 }
+
+AARU_EXPORT int AARU_CALL arjz_decompress_buffer(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf,
+                                                 size_t *out_len, size_t orig_size)
+{ return arjz_decompress(in_buf, in_len, out_buf, out_len, orig_size, 0); }
+
+/* For files whose header has the "32 bit executable" bit (0x20) set in the byte ARJ uses as password modifier: ARJZ
+ * stores the targets of their CALL and JMP instructions as absolute addresses. */
+AARU_EXPORT int AARU_CALL arjz_decompress_buffer_exe32(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf,
+                                                       size_t *out_len, size_t orig_size)
+{ return arjz_decompress(in_buf, in_len, out_buf, out_len, orig_size, 1); }

@@ -26,4 +26,7 @@
 AARU_EXPORT int AARU_CALL arjz_decompress_buffer(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf,
                                                  size_t *out_len, size_t orig_size);
 
+AARU_EXPORT int AARU_CALL arjz_decompress_buffer_exe32(const uint8_t *in_buf, size_t in_len, uint8_t *out_buf,
+                                                       size_t *out_len, size_t orig_size);
+
 #endif /* AARU_COMPRESSION_NATIVE__ARJZ_ARJZ_H_ */

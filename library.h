@@ -331,6 +331,10 @@ AARU_EXPORT int32_t AARU_CALL arjz_decompress_method3(const uint8_t *src_buffer,
 AARU_EXPORT int32_t AARU_CALL arjz_decompress_buffer(const uint8_t *src_buffer, size_t src_size, uint8_t *dst_buffer,
                                                      size_t *dst_size, size_t orig_size);
 
+/* Same, for files flagged as 32-bit executables (bit 0x20 of the header's password modifier byte) */
+AARU_EXPORT int32_t AARU_CALL arjz_decompress_buffer_exe32(const uint8_t *src_buffer, size_t src_size,
+                                                           uint8_t *dst_buffer, size_t *dst_size, size_t orig_size);
+
 /* LZMA2 decode (single prop byte instead of 5-byte props blob) */
 AARU_EXPORT int32_t AARU_CALL AARU_lzma2_decode_buffer(const uint8_t *src_buffer, size_t src_size, uint8_t *dst_buffer,
                                                        size_t *dst_size, uint8_t prop);
