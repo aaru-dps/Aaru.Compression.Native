@@ -203,7 +203,7 @@ static size_t flac_encode_redbook(uint8_t *      dst_buffer,
     FLAC__int32 *                 pcm;
     int                           i;
     int16_t *                     buffer16 = (int16_t *)src_buffer;
-    FLAC__StreamMetadata *        metadata[1];
+    FLAC__StreamMetadata *        metadata[1] = {NULL};
 
     memset(ctx, 0, sizeof(aaru_flac_ctx));
 
@@ -260,7 +260,7 @@ static size_t flac_encode_redbook(uint8_t *      dst_buffer,
             FLAC__metadata_object_application_set_data(metadata[0], (unsigned char *)application_id, application_id_len,
                                                        true);
 
-    FLAC__stream_encoder_set_metadata(encoder, metadata, 1);
+    if(metadata[0] != NULL) FLAC__stream_encoder_set_metadata(encoder, metadata, 1);
 
     init_status = FLAC__stream_encoder_init_stream(encoder, encoder_write_callback, NULL, NULL, NULL, ctx);
 
@@ -284,7 +284,7 @@ static size_t flac_encode_redbook(uint8_t *      dst_buffer,
 
     free(ctx);
     free(pcm);
-    FLAC__metadata_object_delete(metadata[0]);
+    if(metadata[0] != NULL) FLAC__metadata_object_delete(metadata[0]);
 
     return ret_size;
 }

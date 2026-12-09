@@ -135,3 +135,29 @@ TEST_F(flacFixture, flacCompress)
 
     EXPECT_EQ(decmp_crc, original_crc);
 }
+
+// The application ID is optional
+TEST(flacNoApplicationId, flacCompressNoApplicationId)
+{
+    const size_t original_len = 588 * 4 * 16;
+    auto        *original     = (uint8_t *)malloc(original_len);
+    auto        *cmp_buffer   = (uint8_t *)malloc(original_len * 2);
+    auto        *decmp_buffer = (uint8_t *)malloc(original_len);
+    size_t       cmp_len      = original_len * 2;
+    size_t       decmp_len    = original_len;
+
+    for(size_t i = 0; i < original_len; i++) original[i] = (uint8_t)((i * 7) >> 3);
+
+    ASSERT_EQ(AARU_flac_encode_redbook_buffer(original, original_len, cmp_buffer, &cmp_len, 4608, 1, 0,
+                                              "partial_tukey(0/1.0/1.0)", 12, 0, 1, false, 0, 8, nullptr, 0),
+              0);
+
+    ASSERT_EQ(AARU_flac_decode_redbook_buffer(cmp_buffer, cmp_len, decmp_buffer, &decmp_len), 0);
+
+    EXPECT_EQ(decmp_len, original_len);
+    EXPECT_EQ(memcmp(original, decmp_buffer, original_len), 0);
+
+    free(original);
+    free(cmp_buffer);
+    free(decmp_buffer);
+}
