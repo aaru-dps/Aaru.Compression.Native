@@ -40,6 +40,7 @@
 /* ------------------------------------------------------------------ */
 
 #define RAR30_WINDOW_SIZE   0x400000 /* 4 MB */
+#define RAR30_FLUSH_THRESHOLD 0x100000 /* Decoded bytes kept in the window before writing them out */
 #define RAR30_NUM_MAIN      299
 #define RAR30_NUM_OFFSET    60
 #define RAR30_NUM_LOWOFFSET 17
@@ -122,6 +123,8 @@ typedef struct
     /* Output tracking */
     uint8_t *out_buf;
     size_t   out_capacity;
+    size_t   out_pos; /* Bytes written to out_buf */
+    int64_t  flushed; /* Window position up to which the data has been written out */
 } rar30_ctx_t;
 
 /* ------------------------------------------------------------------ */
@@ -132,7 +135,7 @@ static int  rar30_alloc_and_parse_codes(rar30_ctx_t *ctx);
 static int  rar30_read_filter_from_input(rar30_ctx_t *ctx);
 static int  rar30_read_filter_from_ppmd(rar30_ctx_t *ctx);
 static int  rar30_parse_filter(rar30_ctx_t *ctx, const uint8_t *bytes, int length, int flags);
-static int  rar30_apply_filters(rar30_ctx_t *ctx, int64_t start, int64_t end, size_t *out_pos);
+static void rar30_flush(rar30_ctx_t *ctx, int64_t end, bool final);
 static void rar30_free_codes(rar30_ctx_t *ctx);
 
 /* ------------------------------------------------------------------ */
@@ -534,24 +537,49 @@ static int rar30_parse_filter(rar30_ctx_t *ctx, const uint8_t *bytes, int length
 /* Filter application at output time                                   */
 /* ------------------------------------------------------------------ */
 
-static int rar30_apply_filters(rar30_ctx_t *ctx, int64_t start, int64_t end, size_t *out_pos)
+static void rar30_write(rar30_ctx_t *ctx, const uint8_t *data, size_t len)
 {
-    /* Copy unfiltered data before filter start */
-    if(start < ctx->filterstart)
-    {
-        int64_t copy_end = (ctx->filterstart < end) ? ctx->filterstart : end;
-        size_t  len      = (size_t)(copy_end - start);
-        if(*out_pos + len > ctx->out_capacity) len = ctx->out_capacity - *out_pos;
-        rar_lzss_copy_bytes(&ctx->lzss, ctx->out_buf + *out_pos, start, len);
-        *out_pos += len;
-    }
+    if(len > ctx->out_capacity - ctx->out_pos) len = ctx->out_capacity - ctx->out_pos;
+    memcpy(ctx->out_buf + ctx->out_pos, data, len);
+    ctx->out_pos += len;
+}
 
-    /* Process filters */
-    while(ctx->filter_stack && ctx->filter_stack->block_start <= end)
+static void rar30_write_window(rar30_ctx_t *ctx, int64_t start, int64_t end)
+{
+    while(start < end && ctx->out_pos < ctx->out_capacity)
     {
-        rar_filter30_t *f       = ctx->filter_stack;
-        int64_t         fstart  = f->block_start;
-        int             flength = f->block_length;
+        size_t len = (size_t)(end - start);
+        if(len > RAR30_WINDOW_SIZE) len = RAR30_WINDOW_SIZE;
+        if(len > ctx->out_capacity - ctx->out_pos) len = ctx->out_capacity - ctx->out_pos;
+        rar_lzss_copy_bytes(&ctx->lzss, ctx->out_buf + ctx->out_pos, start, len);
+        ctx->out_pos += len;
+        start += (int64_t)len;
+    }
+}
+
+/* Writes out the decoded data between the last flush and `end`, running the filters found on the way. The window
+ * only holds the last RAR30_WINDOW_SIZE bytes, so this has to be called before it wraps over data not yet written.
+ * A filter whose block is not completely decoded yet stops the flush, unless this is the final one. */
+static void rar30_flush(rar30_ctx_t *ctx, int64_t end, bool final)
+{
+    while(ctx->flushed < end)
+    {
+        rar_filter30_t *f = ctx->filter_stack;
+
+        if(!f || f->block_start > ctx->flushed)
+        {
+            /* Unfiltered data up to the next filter or the end */
+            int64_t next = (f && f->block_start < end) ? f->block_start : end;
+
+            rar30_write_window(ctx, ctx->flushed, next);
+            ctx->flushed = next;
+            continue;
+        }
+
+        int64_t fstart  = f->block_start;
+        int     flength = f->block_length;
+
+        if(!final && fstart + flength > end) return;
 
         /* Copy data to VM memory */
         uint8_t *memory = ctx->vm.memory;
@@ -587,36 +615,12 @@ static int rar30_apply_filters(rar30_ctx_t *ctx, int64_t start, int64_t end, siz
         }
 
         /* Copy filtered output */
-        if(filtered_len > 0)
-        {
-            size_t copy = filtered_len;
-            if(*out_pos + copy > ctx->out_capacity) copy = ctx->out_capacity - *out_pos;
-            memcpy(ctx->out_buf + *out_pos, &memory[filtered_addr], copy);
-            *out_pos += copy;
-        }
+        rar30_write(ctx, &memory[filtered_addr], filtered_len);
 
-        /* Copy any gap between filter end and next filter/end */
-        int64_t fend          = fstart + flength;
-        int64_t next_boundary = end;
-        if(ctx->filter_stack && ctx->filter_stack->block_start < next_boundary)
-            next_boundary = ctx->filter_stack->block_start;
+        if(fstart + flength > ctx->flushed) ctx->flushed = fstart + flength;
 
-        if(fend < next_boundary)
-        {
-            size_t gap = (size_t)(next_boundary - fend);
-            if(*out_pos + gap > ctx->out_capacity) gap = ctx->out_capacity - *out_pos;
-            rar_lzss_copy_bytes(&ctx->lzss, ctx->out_buf + *out_pos, fend, gap);
-            *out_pos += gap;
-        }
-
-        /* Update filterstart */
-        if(ctx->filter_stack)
-            ctx->filterstart = ctx->filter_stack->block_start;
-        else
-            ctx->filterstart = INT64_MAX;
+        ctx->filterstart = ctx->filter_stack ? ctx->filter_stack->block_start : INT64_MAX;
     }
-
-    return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -653,12 +657,8 @@ AARU_EXPORT int AARU_CALL rar30_decompress(const uint8_t *in_buf, size_t in_len,
     /* Main decode loop */
     while((size_t)ctx.lzss.position < target_len)
     {
-        /* Check if we've hit a filter boundary */
-        if(ctx.lzss.position >= ctx.filterstart)
-        {
-            /* We need to stop and apply filters — but in single-buffer mode
-             * we continue decoding and apply filters at the end */
-        }
+        /* Write out what is decoded well before the window wraps around over it */
+        if(ctx.lzss.position - ctx.flushed >= RAR30_FLUSH_THRESHOLD) rar30_flush(&ctx, ctx.lzss.position, false);
 
         if(ctx.ppmblock)
         {
@@ -845,50 +845,13 @@ AARU_EXPORT int AARU_CALL rar30_decompress(const uint8_t *in_buf, size_t in_len,
     }
 
 done:
-    /* Produce output: apply filters and copy from LZSS window */
+    /* Write out the rest, applying the remaining filters */
     {
         int64_t total = ctx.lzss.position;
         if((size_t)total > target_len) total = (int64_t)target_len;
 
-        if(ctx.filter_stack)
-        {
-            /* Walk through all data, applying filters where they exist */
-            int64_t pos     = 0;
-            size_t  out_pos = 0;
-
-            while(pos < total && out_pos < ctx.out_capacity)
-            {
-                if(ctx.filter_stack && pos == ctx.filter_stack->block_start)
-                {
-                    rar30_apply_filters(&ctx, pos, total, &out_pos);
-                    /* Advance pos past all applied filters */
-                    if(ctx.filter_stack)
-                        pos = ctx.filter_stack->block_start;
-                    else
-                        pos = total;
-                }
-                else
-                {
-                    /* Copy unfiltered data up to next filter or end */
-                    int64_t next = total;
-                    if(ctx.filter_stack && ctx.filter_stack->block_start < next) next = ctx.filter_stack->block_start;
-
-                    size_t len = (size_t)(next - pos);
-                    if(out_pos + len > ctx.out_capacity) len = ctx.out_capacity - out_pos;
-                    rar_lzss_copy_bytes(&ctx.lzss, ctx.out_buf + out_pos, pos, len);
-                    out_pos += len;
-                    pos = next;
-                }
-            }
-
-            *out_len = out_pos;
-        }
-        else
-        {
-            /* No filters: straight copy from LZSS window */
-            rar_lzss_copy_bytes(&ctx.lzss, out_buf, 0, (size_t)total);
-            *out_len = (size_t)total;
-        }
+        rar30_flush(&ctx, total, true);
+        *out_len = ctx.out_pos;
     }
 
     ret = 0;

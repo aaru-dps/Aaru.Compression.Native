@@ -407,3 +407,40 @@ TEST(rarFilters, rar50_e8_above_2gib)
     rar_filter_e8e9(negative, sizeof(negative), 0x80000000LL, false, true);
     EXPECT_EQ(memcmp(negative, wrapped, sizeof(wrapped)), 0);
 }
+
+/* ── RAR 2.9/3.x, larger than the 4 MiB window ── */
+
+/* 9 MiB of text packed with RAR 3.0 beta 2 for DOS (-m3 -md4096): the window wraps around twice */
+#define RAR30_BIG_ORIGSIZE 9437184
+#define RAR30_BIG_CRC32    0x9BF24F58
+
+TEST(rar30Big, rar30_larger_than_window)
+{
+    char cwd[PATH_MAX];
+    getcwd(cwd, PATH_MAX);
+    char path[PATH_MAX];
+    snprintf(path, PATH_MAX, "%s/data/rar30_big.bin", cwd);
+
+    FILE *f = fopen(path, "rb");
+    ASSERT_NE(f, nullptr) << "Cannot open " << path;
+    fseek(f, 0, SEEK_END);
+    size_t srcLen = (size_t)ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *buffer = (uint8_t *)malloc(srcLen);
+    ASSERT_NE(buffer, nullptr);
+    fread(buffer, 1, srcLen, f);
+    fclose(f);
+
+    size_t   destLen = RAR30_BIG_ORIGSIZE;
+    uint8_t *outBuf  = (uint8_t *)malloc(RAR30_BIG_ORIGSIZE);
+    ASSERT_NE(outBuf, nullptr);
+
+    int err = rar30_decompress(buffer, srcLen, outBuf, &destLen);
+    EXPECT_EQ(err, 0);
+    EXPECT_EQ(destLen, (size_t)RAR30_BIG_ORIGSIZE);
+
+    uint32_t crc = crc32_data(outBuf, RAR30_BIG_ORIGSIZE);
+    free(outBuf);
+    free(buffer);
+    EXPECT_EQ(crc, (uint32_t)RAR30_BIG_CRC32);
+}
