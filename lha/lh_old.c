@@ -47,8 +47,8 @@
 #define N1              286
 #define EXTRABITS       8
 #define BUFBITS         16
-#define NP              (MAX_DICBIT + 1)
-#define MAX_DICBIT      16
+#define LH3_DICBIT      13
+#define NP              (8 * 1024 / 64) /* -lh3- position codes: 8 KiB dictionary, 64 bytes each */
 #define LENFIELD        4
 #define PMARC2_OFFSET   (0x100 - 2)
 
@@ -649,7 +649,7 @@ static void decode_start_st0(struct lhold_data *dat)
     dat->d.st.n_max    = 286;
     dat->d.st.maxmatch = MAXMATCH;
     init_getbits(dat);
-    dat->d.st.np = 1 << (MAX_DICBIT - 6);
+    dat->d.st.np = 1 << (LH3_DICBIT - 6);
 }
 
 static void read_tree_c(struct lhold_data *dat)
@@ -691,11 +691,11 @@ static void read_tree_p(struct lhold_data *dat)
 
         if(++i == 3 && dat->d.st.pt_len[0] == 1 && dat->d.st.pt_len[1] == 1 && dat->d.st.pt_len[2] == 1)
         {
-            c = getbits(dat, MAX_DICBIT - 6);
+            c = getbits(dat, LH3_DICBIT - 6);
 
-            for(i = 0; i < NP; i++) dat->d.st.c_len[i] = 0;
+            for(i = 0; i < NP; i++) dat->d.st.pt_len[i] = 0;
 
-            for(i = 0; i < 256; i++) dat->d.st.c_table[i] = (uint16_t)c;
+            for(i = 0; i < 256; i++) dat->d.st.pt_table[i] = (uint16_t)c;
 
             return;
         }

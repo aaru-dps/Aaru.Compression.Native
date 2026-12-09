@@ -73,3 +73,39 @@ TEST_F(pm2Fixture, pm2_decompress)
     /* Validate CRC32 of decompressed data */
     EXPECT_EQ(crc, (uint32_t)PM2_EXPECTED_CRC32);
 }
+
+/* LHA -lh3-: static Huffman with an 8 KiB dictionary. The sample has two blocks, the first using the ready made
+ * position table and the second an explicit one, and matches of every length up to 256. It was checked to extract
+ * with LHa for UNIX. */
+#define LH3_EXPECTED_SIZE  6606
+#define LH3_EXPECTED_CRC32 0x85b6cab9
+
+TEST(lh3, lh3_decompress)
+{
+    char          path[PATH_MAX];
+    char          filename[PATH_MAX];
+    lha_test_info info;
+
+    getcwd(path, PATH_MAX);
+    snprintf(filename, PATH_MAX, "%s/data/lha_lh3.lzh", path);
+
+    uint8_t *payload = load_lha_payload(filename, &info);
+
+    ASSERT_NE(payload, nullptr);
+    EXPECT_EQ(info.uncompressed_size, (uint32_t)LH3_EXPECTED_SIZE);
+
+    size_t   out_len = LH3_EXPECTED_SIZE;
+    uint8_t *out_buf = (uint8_t *)malloc(out_len);
+
+    int err = lha_decompress_lh3(payload, info.payload_size, out_buf, &out_len);
+
+    EXPECT_EQ(err, 0);
+    EXPECT_EQ(out_len, (size_t)LH3_EXPECTED_SIZE);
+
+    uint32_t crc = crc32_data(out_buf, (uint32_t)out_len);
+
+    free(out_buf);
+    free(payload);
+
+    EXPECT_EQ(crc, (uint32_t)LH3_EXPECTED_CRC32);
+}
