@@ -114,3 +114,39 @@ TEST_F(ace_v2Fixture, ace_v2_blocked)
 
     EXPECT_EQ(crc, EXPECTED_CRC32);
 }
+
+/* ACE 2.04 for DOS, x86 code, so it switches between normal and executable blocks. With this file exactly 259 bytes
+ * (the longest match) are left to decode before the last call. */
+#define ACE_V2_EXE_SIZE     13964
+#define ACE_V2_EXE_ORIGSIZE 89983
+#define ACE_V2_EXE_CRC32    0xf8aba480
+
+TEST(ace_v2Exe, ace_v2_exe)
+{
+    char path[PATH_MAX];
+    char filename[PATH_MAX];
+
+    getcwd(path, PATH_MAX);
+    snprintf(filename, PATH_MAX, "%s/data/ace_v2_exe.bin", path);
+
+    FILE *file = fopen(filename, "rb");
+    ASSERT_NE(file, nullptr);
+    auto *buffer = (uint8_t *)malloc(ACE_V2_EXE_SIZE);
+    fread(buffer, 1, ACE_V2_EXE_SIZE, file);
+    fclose(file);
+
+    size_t destLen = ACE_V2_EXE_ORIGSIZE;
+    auto  *outBuf  = (uint8_t *)malloc(ACE_V2_EXE_ORIGSIZE);
+
+    auto err = ace_decompress_blocked(buffer, ACE_V2_EXE_SIZE, outBuf, &destLen, 20);
+
+    EXPECT_EQ(err, 0);
+    EXPECT_EQ(destLen, (size_t)ACE_V2_EXE_ORIGSIZE);
+
+    auto crc = crc32_data(outBuf, ACE_V2_EXE_ORIGSIZE);
+
+    free(buffer);
+    free(outBuf);
+
+    EXPECT_EQ(crc, (uint32_t)ACE_V2_EXE_CRC32);
+}

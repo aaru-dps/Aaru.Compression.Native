@@ -105,6 +105,9 @@ file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/pmarc_pm2.pma
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/ace_v1_lz77.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/ace_v2_exe.bin
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
+
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/data/ace_v2_blocked.bin
      DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data/)
 

@@ -213,15 +213,14 @@ int ace_lz77_block(ace_decompress_ctx_t *ctx, uint8_t *buf, int len)
     old_pos               = ctx->dic_pos;
     ctx->block_byte_count = 0;
 
-    if(len < ACE_MAX_LEN)
-    {
-        if(ctx->file_size <= 0 || (int64_t)len < ctx->file_size) return 0;
+    /* A match can run up to ACE_MAX_LEN bytes past the requested size, so that much room is kept free, unless the
+       rest of the file fits in the buffer: then nothing can run past it. */
+    if(ctx->file_size > 0 && (int64_t)len >= ctx->file_size)
         ctx->block_buf_size = (uint32_t)ctx->file_size;
-    }
+    else if(len < ACE_MAX_LEN)
+        return 0;
     else
-    {
         ctx->block_buf_size = len - ACE_MAX_LEN;
-    }
 
     if((int64_t)ctx->block_buf_size > ctx->file_size) ctx->block_buf_size = (uint32_t)ctx->file_size;
     if(ctx->block_buf_size > ctx->dic_size - ACE_MAX_LEN) ctx->block_buf_size = ctx->dic_size - ACE_MAX_LEN;
