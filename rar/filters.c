@@ -51,8 +51,10 @@ void rar_filter_e8e9(uint8_t *data, size_t length, int64_t file_pos, bool handle
     {
         if(data[i] == 0xE8 || (handle_e9 && data[i] == 0xE9))
         {
-            int32_t currpos = (int32_t)(file_pos + (int64_t)i + 1);
-            if(wrap_position) currpos %= filesize;
+            /* The position is an unsigned 32 bit value: a signed remainder goes negative past 2 GiB */
+            uint32_t upos = (uint32_t)(file_pos + (int64_t)i + 1);
+            if(wrap_position) upos %= (uint32_t)filesize;
+            int32_t currpos = (int32_t)upos;
 
             int32_t addr = (int32_t)((uint32_t)data[i + 1] | ((uint32_t)data[i + 2] << 8) |
                                      ((uint32_t)data[i + 3] << 16) | ((uint32_t)data[i + 4] << 24));

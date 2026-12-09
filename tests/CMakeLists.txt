@@ -268,7 +268,7 @@ add_executable(tests_run apple/adc.cpp apple/apple_rle.cpp apple/kencode.cpp crc
                arj/arj.cpp
                arjz/arjz.cpp
                zip/zip.cpp
-               rar/rar.cpp
+               rar/rar.cpp ../rar/filters.c ../rar/vm.c ../rar/bitstream.c
                cpt/cpt.cpp
                dd/dd.cpp
                stuffit/stuffit.cpp

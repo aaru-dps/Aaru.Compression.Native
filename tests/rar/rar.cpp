@@ -388,3 +388,22 @@ TEST_F(rar50GeoFixture, rar50_geo_decompress)
     free(outBuf);
     EXPECT_EQ(crc, (uint32_t)RAR50_GEO_CRC32);
 }
+
+/* RAR 5.0 x86 filter past 2 GiB: unrar takes the position as an unsigned 32 bit value modulo 16 MiB */
+extern "C" void rar_filter_e8e9(uint8_t *data, size_t length, int64_t file_pos, bool handle_e9, bool wrap_position);
+
+TEST(rarFilters, rar50_e8_above_2gib)
+{
+    /* Position of the byte after the opcode is 0x80000001, that is 1 modulo 16 MiB */
+    uint8_t absolute[8]       = {0xE8, 0x00, 0x10, 0x00, 0x00, 0, 0, 0}; /* target 0x1000 */
+    const uint8_t relative[8] = {0xE8, 0xFF, 0x0F, 0x00, 0x00, 0, 0, 0}; /* 0x1000 - 1 */
+
+    rar_filter_e8e9(absolute, sizeof(absolute), 0x80000000LL, false, true);
+    EXPECT_EQ(memcmp(absolute, relative, sizeof(relative)), 0);
+
+    uint8_t negative[8]      = {0xE8, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0}; /* -1: lands on 0 once the position is added */
+    const uint8_t wrapped[8] = {0xE8, 0xFF, 0xFF, 0xFF, 0x00, 0, 0, 0}; /* -1 + 16 MiB */
+
+    rar_filter_e8e9(negative, sizeof(negative), 0x80000000LL, false, true);
+    EXPECT_EQ(memcmp(negative, wrapped, sizeof(wrapped)), 0);
+}
