@@ -219,21 +219,10 @@ int stuffit_lzah_decode_buffer(uint8_t *dst, size_t *dst_size, const uint8_t *sr
             {
                 LzahNode *q = st->nodes[q_idx];
 
-                /* Swap parent linkage */
-                int n_parent   = n->parent;
-                int q_parent   = q->parent;
-                int n_is_right = (st->storage[n_parent].right == p_idx) ? 1 : 0;
-                int q_is_right = (st->storage[q_parent].right == q_idx) ? 1 : 0;
-
-                if(n_is_right)
-                    st->storage[n_parent].right = q_idx;
-                else
-                    st->storage[n_parent].left = q_idx;
-
-                if(q_is_right)
-                    st->storage[q_parent].right = p_idx;
-                else
-                    st->storage[q_parent].left = p_idx;
+                /* Swap parent linkage. Children are stored as positions in nodes[], so once the two nodes
+                   trade positions each parent already points at the other one: only the parent links move. */
+                int n_parent = n->parent;
+                int q_parent = q->parent;
 
                 n->parent = q_parent;
                 q->parent = n_parent;
@@ -315,8 +304,8 @@ static void lzah_reconstruct(LzahState *st)
         branch->left                     = pair_idx;
         branch->right                    = pair_idx + 1;
         branch->value                    = -1;
-        st->storage[pair_idx].parent     = branch_idx + 1;
-        st->storage[pair_idx + 1].parent = branch_idx + 1;
+        st->nodes[pair_idx]->parent      = branch_idx + 1;
+        st->nodes[pair_idx + 1]->parent  = branch_idx + 1;
         branch->freq                     = st->nodes[pair_idx]->freq + st->nodes[pair_idx + 1]->freq;
 
         while(leaf_idx >= 0 && leaves[leaf_idx]->freq <= branch->freq)

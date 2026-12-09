@@ -439,3 +439,30 @@ TEST(StuffitRle90, stuffit_rle90)
     ASSERT_EQ(destLen, sizeof(expected));
     EXPECT_EQ(memcmp(outBuf, expected, sizeof(expected)), 0);
 }
+
+/* ---- StuffIt method 5: LZAH ---- */
+
+/* Long enough for the adaptive Huffman tree to be rebuilt once (after 32768 symbols), and starts with a match
+ * into the preset window. Checked to extract with The Unarchiver. */
+#define LZAH_SIZE     66173
+#define LZAH_ORIGSIZE 240006
+#define LZAH_CRC32    0x4A35938A
+
+TEST(StuffitLzah, stuffit_lzah)
+{
+    uint8_t *buf = load_test_file("stuffit_lzah.bin", LZAH_SIZE);
+    ASSERT_NE(buf, nullptr);
+
+    size_t destLen = LZAH_ORIGSIZE;
+    auto  *outBuf  = (uint8_t *)malloc(LZAH_ORIGSIZE);
+
+    auto err = AARU_stuffit_lzah_decode_buffer(buf, LZAH_SIZE, outBuf, &destLen);
+
+    EXPECT_EQ(err, 0);
+    EXPECT_EQ(destLen, (size_t)LZAH_ORIGSIZE);
+
+    auto crc = crc32_data(outBuf, destLen);
+    free(outBuf);
+    free(buf);
+    EXPECT_EQ(crc, (uint32_t)LZAH_CRC32);
+}
