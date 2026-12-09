@@ -424,3 +424,18 @@ TEST_F(StuffitShrinkwrapFixture, stuffit_shrinkwrap)
     free(outBuf);
     EXPECT_EQ(crc, (uint32_t)SHRINKWRAP_CRC32);
 }
+
+/* ---- StuffIt method 1: RLE90 ---- */
+
+/* "X 0x90 n" stands for n copies of X in total, "0x90 0x00" for a literal 0x90 */
+TEST(StuffitRle90, stuffit_rle90)
+{
+    const uint8_t src[]      = {'A', 0x90, 0x04, 'B', 0x90, 0x00, 'C', 0x90, 0x02};
+    const uint8_t expected[] = {'A', 'A', 'A', 'A', 'B', 0x90, 'C', 'C'};
+    uint8_t       outBuf[32];
+    size_t        destLen = sizeof(outBuf);
+
+    ASSERT_EQ(AARU_stuffit_rle90_decode_buffer(src, sizeof(src), outBuf, &destLen), 0);
+    ASSERT_EQ(destLen, sizeof(expected));
+    EXPECT_EQ(memcmp(outBuf, expected, sizeof(expected)), 0);
+}

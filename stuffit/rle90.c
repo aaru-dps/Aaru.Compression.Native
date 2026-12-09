@@ -49,7 +49,8 @@ int stuffit_rle90_decode_buffer(uint8_t *dst, size_t *dst_size, const uint8_t *s
             else if(c == 1) { return -1; /* invalid */ }
             else
             {
-                int count = c - 2;
+                /* The byte before the marker is already out: c is the total length of the run */
+                int count = c - 1;
                 for(int j = 0; j < count && di < limit; j++) dst[di++] = last;
             }
         }
