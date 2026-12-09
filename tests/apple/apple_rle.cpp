@@ -79,3 +79,24 @@ TEST_F(apple_rleFixture, apple_rle)
 
     EXPECT_EQ(crc, EXPECTED_CRC32);
 }
+
+// A call that stops in the middle of a run must not leak that run into the next call
+TEST(appleRleState, apple_rle_calls_are_independent)
+{
+    const uint8_t first[]  = {0xFF, 0xFC, 'A', 'B'};  // "AB" repeated four times
+    const uint8_t second[] = {0x00, 0x01, 'X', 'Y'};  // Two literal bytes
+    uint8_t       outBuf[32];
+    size_t        destLen;
+
+    memset(outBuf, 0, sizeof(outBuf));
+    destLen = 3;
+    AARU_apple_rle_decode_buffer(first, sizeof(first), outBuf, &destLen);
+    EXPECT_LE(destLen, (size_t)3);
+    EXPECT_EQ(outBuf[3], 0);
+
+    destLen = 2;
+    ASSERT_EQ(AARU_apple_rle_decode_buffer(second, sizeof(second), outBuf, &destLen), 0);
+    ASSERT_EQ(destLen, (size_t)2);
+    EXPECT_EQ(outBuf[0], 'X');
+    EXPECT_EQ(outBuf[1], 'Y');
+}

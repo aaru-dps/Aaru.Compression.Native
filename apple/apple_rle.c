@@ -26,13 +26,14 @@
 
 static int32_t apple_rle_decode(uint8_t *dst_buffer, int32_t dst_size, const uint8_t *src_buffer, int32_t src_size)
 {
-    static int32_t count         = 0;
-    static bool    nextA         = true;  // true if A, false if B
-    static uint8_t repeatedByteA = 0, repeatedByteB = 0;
-    static bool    repeatMode = false;  // true if we're repeating, false if we're just copying
-    int32_t        in_pos = 0, out_pos = 0;
+    // Kept per call: a buffer is always a whole number of chunks, and static state would be shared between threads
+    int32_t count         = 0;
+    bool    nextA         = true;  // true if A, false if B
+    uint8_t repeatedByteA = 0, repeatedByteB = 0;
+    bool    repeatMode = false;  // true if we're repeating, false if we're just copying
+    int32_t in_pos = 0, out_pos = 0;
 
-    while(in_pos <= src_size && out_pos <= dst_size)
+    while(in_pos <= src_size && out_pos < dst_size)
     {
         if(repeatMode && count > 0)
         {
