@@ -1,0 +1,219 @@
+name: Release
+
+# Pushing a tag vX.Y.Z builds every target of build.sh, packs them with the project's nuspec and
+# publishes a release. Running it manually is a dry run: it builds and packs, but does not release.
+#
+# The build commands mirror build.sh: a target, flag or image changed there must be changed here too.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    name: Check version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the nuspec version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' Aaru.Compression.Native.nuspec)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error file=Aaru.Compression.Native.nuspec::Tag $TAG does not match nuspec version $version"
+            exit 1
+          fi
+
+  # build.sh uses whatever "latest" is; here the version is pinned to the one it is known to build with.
+  dockcross:
+    name: ${{ matrix.target }}
+    needs: check
+    runs-on: ubuntu-24.04
+    strategy:
+      # A target left without a runner must not cancel the others: retry.yml retries only that one.
+      fail-fast: false
+      matrix:
+        # Big-endian targets (mips64, s390x) are disabled in build.sh: lzfse and flac fail their tests there.
+        include:
+          - { target: android-arm,      image: android-arm,        strip: /usr/arm-linux-androideabi/bin/llvm-strip }
+          - { target: android-arm64,    image: android-arm64,      strip: /usr/aarch64-linux-android/bin/llvm-strip, link_fix: -fuse-ld=gold }
+          - { target: android-x64,      image: android-x86_64,     strip: /usr/x86_64-linux-android/bin/llvm-strip,  link_fix: -fuse-ld=gold }
+          - { target: android-x86,      image: android-x86,        strip: /usr/i686-linux-android/bin/llvm-strip,    link_fix: -fuse-ld=gold }
+          - { target: linux-arm,        image: linux-armv7a-lts,   strip: arm-cortexa8_neon-linux-gnueabihf-strip }
+          - { target: linux-arm64,      image: linux-arm64-lts,    strip: aarch64-unknown-linux-gnu-strip }
+          - { target: linux-ppc64le,    image: linux-ppc64le,      strip: powerpc64le-unknown-linux-gnu-strip }
+          - { target: linux-musl-arm,   image: linux-armv7l-musl,  strip: armv7l-linux-musleabihf-strip, cmake: -DAARU_MUSL=1 }
+          - { target: linux-musl-arm64, image: linux-arm64-musl,   strip: aarch64-linux-musl-strip,      cmake: -DAARU_MUSL=1 }
+          - { target: linux-x64,        image: linux-x64,          strip: x86_64-linux-gnu-strip }
+          - { target: linux-x86,        image: linux-x86,          strip: /usr/bin/x86_64-linux-gnu-strip }
+          - { target: win-arm,          image: windows-armv7,      link_fix: '-soname,libAaru\.Compression\.Native\.so' }
+          - { target: win-arm64,        image: windows-arm64,      link_fix: '-soname,libAaru\.Compression\.Native\.so' }
+          - { target: win-x64,          image: windows-static-x64 }
+          - { target: win-x86,          image: windows-static-x86 }
+    env:
+      DOCKCROSS_VERSION: 20250818-0a27819
+      # The dockcross scripts prefer podman when it is installed.
+      OCI_EXE: docker
+      TARGET: ${{ matrix.target }}
+      IMAGE: ${{ matrix.image }}
+      STRIP: ${{ matrix.strip }}
+      CMAKE_EXTRA: ${{ matrix.cmake }}
+      LINK_FIX: ${{ matrix.link_fix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Create dockcross script
+        run: |
+          mkdir -p docker
+          docker run --rm "dockcross/$IMAGE:$DOCKCROSS_VERSION" > "docker/dockcross-$TARGET"
+          chmod +x "docker/dockcross-$TARGET"
+      - name: Configure
+        run: |
+          mkdir -p "build/$TARGET"
+          "docker/dockcross-$TARGET" bash -c "cd build/$TARGET && cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release -DAARU_BUILD_PACKAGE=1 $CMAKE_EXTRA ../.."
+      - name: Remove unsupported linker flag
+        if: matrix.link_fix
+        run: sed -i -e "s/$LINK_FIX//g" "build/$TARGET/CMakeFiles/Aaru.Compression.Native.dir/link.txt"
+      - name: Build
+        run: |
+          "docker/dockcross-$TARGET" bash -c "cd build/$TARGET && make -j$(nproc) Aaru.Compression.Native"
+      - name: Strip
+        if: matrix.strip
+        run: |
+          "docker/dockcross-$TARGET" "$STRIP" -s -w -K "AARU*" "build/$TARGET/libAaru.Compression.Native.so"
+      - name: Move to runtimes
+        run: |
+          case $TARGET in
+            win-*) library=libAaru.Compression.Native.dll ;;
+            *)     library=libAaru.Compression.Native.so ;;
+          esac
+          mkdir -p "runtimes/$TARGET/native"
+          mv "build/$TARGET/$library" "runtimes/$TARGET/native/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-${{ matrix.target }}
+          path: runtimes
+          if-no-files-found: error
+
+  macos:
+    name: osx-x64, osx-arm64
+    needs: check
+    # Both architectures are cross-compiled from the same Xcode, so the host does not matter.
+    # GitHub is often short of macOS runners, so alternate between Intel (odd attempts) and ARM64 (even
+    # attempts) each time retry.yml runs this again.
+    runs-on: ${{ (endsWith(github.run_attempt, '1') || endsWith(github.run_attempt, '3') || endsWith(github.run_attempt, '5') || endsWith(github.run_attempt, '7') || endsWith(github.run_attempt, '9')) && 'macos-26-intel' || 'macos-26' }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Build
+        run: ./build.sh --mac-only
+      # build.sh does not stop on errors.
+      - name: Check architectures
+        run: |
+          test "$(lipo -archs runtimes/osx-x64/native/libAaru.Compression.Native.dylib)" = x86_64
+          test "$(lipo -archs runtimes/osx-arm64/native/libAaru.Compression.Native.dylib)" = arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-osx
+          path: runtimes
+          if-no-files-found: error
+
+  package:
+    name: Package
+    needs: [ dockcross, macos ]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: runtime-*
+          path: runtimes
+          merge-multiple: true
+      - name: Pack
+        run: |
+          # Packing a nuspec directly needs the .NET 10 SDK.
+          echo '{ "sdk": { "version": "10.0.100", "rollForward": "latestFeature" } }' > global.json
+          dotnet pack Aaru.Compression.Native.nuspec --output package
+      - name: Check package contents
+        run: |
+          {
+            echo LICENSE
+            for target in android-arm android-arm64 android-x64 android-x86 linux-arm linux-arm64 \
+                          linux-musl-arm linux-musl-arm64 linux-x64 linux-x86 linux-ppc64le; do
+              echo "runtimes/$target/native/libAaru.Compression.Native.so"
+            done
+            for target in win-arm win-arm64 win-x64 win-x86; do
+              echo "runtimes/$target/native/libAaru.Compression.Native.dll"
+            done
+            for target in osx-arm64 osx-x64; do
+              echo "runtimes/$target/native/libAaru.Compression.Native.dylib"
+            done
+          } | LC_ALL=C sort > expected.txt
+          unzip -Z1 package/*.nupkg | grep -E '^(LICENSE$|runtimes/)' | LC_ALL=C sort > actual.txt
+          diff -u expected.txt actual.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: package/*.nupkg
+          if-no-files-found: error
+
+  release:
+    name: Release
+    if: github.event_name == 'push'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: package
+      # GitHub's generated notes only list pull requests, so list the commits instead.
+      - name: Write changelog
+        run: |
+          previous=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          {
+            if [ -n "$previous" ]; then
+              echo "## Changes since $previous"
+            else
+              echo "## Changes"
+            fi
+            echo
+            git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$TAG"
+            if [ -n "$previous" ]; then
+              echo
+              echo "**Full changelog**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$TAG"
+            fi
+          } > changelog.md
+          cat changelog.md
+      - name: Publish release
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # Re-run of an already published tag.
+            gh release upload "$TAG" package/*.nupkg --clobber
+          else
+            prerelease=()
+            case $TAG in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$TAG" --verify-tag --title "$TAG" --notes-file changelog.md \
+              "${prerelease[@]}" package/*.nupkg
+          fi
